@@ -4,6 +4,8 @@ import android.app.*;
 import android.content.*;
 import android.os.*;
 import io.github.deniss8956.tgandroidastra.core.ProxyServer;
+import io.github.deniss8956.tgandroidastra.core.ProxyConfig;
+import io.github.deniss8956.tgandroidastra.core.DiagnosticLog;
 import java.net.BindException;
 import java.util.Arrays;
 
@@ -23,11 +25,13 @@ public final class ProxyService extends Service {
 
     static final class State {
         final String text;
+        final ProxyConfig config;
         final boolean starting,running;
         final int connections;
         final long up,down,rejected,tls,errors;
         State(String text,boolean starting,ProxyServer p){
             this.text=text;this.starting=starting;running=p!=null&&p.isRunning();
+            config=p==null?null:p.configuration();
             connections=p==null?0:p.activeConnections();
             up=p==null?0:p.bytesUp();down=p==null?0:p.bytesDown();
             rejected=p==null?0:p.rejectedConnections();
@@ -39,11 +43,11 @@ public final class ProxyService extends Service {
         synchronized(LOCK){return new State(lastStatus,current!=null&&current.starting,
                 current==null?null:current.engine);}
     }
-    static byte[] connectionSecret(){
+    static SettingsStore.Stored connectionSettings(){
         synchronized(LOCK){
             if(current==null||current.engine==null||!current.engine.isRunning()||current.key==null)
                 return null;
-            return current.key.clone();
+            return new SettingsStore.Stored(current.engine.configuration(),current.key);
         }
     }
 
@@ -76,8 +80,10 @@ public final class ProxyService extends Service {
         byte[] secret=null;ProxyServer p=null;
         boolean committed=false;
         try{
-            secret=SecretStore.loadOrCreate(getApplicationContext());
-            p=new ProxyServer(secret);
+            try(SettingsStore.Stored s=SettingsStore.load(getApplicationContext())){
+                secret=s.secret.clone();
+                p=new ProxyServer(secret,s.config,AndroidNetworkAccess.provider(this,s.config.directNetwork));
+            }
             synchronized(LOCK){
                 if(current!=this||stopping)return;
                 p.start();
@@ -93,8 +99,9 @@ public final class ProxyService extends Service {
             });
         }catch(Exception e){
             final String message=e instanceof BindException
-                    ?"Порт 1443 уже занят. Остановите другой локальный прокси."
+                    ?"Выбранный порт уже занят. Измените порт в настройках."
                     :"Ошибка запуска или защищённого хранилища. Повторный запуск вручную.";
+            DiagnosticLog.add("Ошибка запуска локального сервера");
             main.post(()->{
                 synchronized(LOCK){if(current!=this||stopping)return;}
                 stopWith(message);
@@ -124,7 +131,7 @@ public final class ProxyService extends Service {
         PendingIntent stop=PendingIntent.getService(this,1,halt,PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this,CHANNEL)
                 .setSmallIcon(R.drawable.ic_service)
-                .setContentTitle("TG WS Proxy ASTRA").setContentText(description)
+                .setContentTitle("TG android ASTRA").setContentText(description)
                 .setContentIntent(show).setOnlyAlertOnce(true).setOngoing(true)
                 .addAction(new Notification.Action.Builder(
                         android.R.drawable.ic_menu_close_clear_cancel,"Остановить",stop).build())
@@ -145,7 +152,7 @@ public final class ProxyService extends Service {
             if(current==this)lastStatus=reason;
         }
         main.removeCallbacksAndMessages(null);
-        if(p!=null)p.close();
+        if(p!=null){p.close();DiagnosticLog.add("Локальный сервер остановлен");}
     }
     @Override public void onDestroy(){
         String reason;
