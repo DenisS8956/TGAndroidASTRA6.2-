@@ -19,9 +19,11 @@ mkdir -p artifacts
     > artifacts/runtime-dependencies.txt
 cp app/build/outputs/apk/release/app-release-unsigned.apk artifacts/ASTRA-unsigned.apk
 tools="$ANDROID_HOME/build-tools/36.0.0"
-"$tools/aapt" dump permissions artifacts/ASTRA-alpha03-unsigned.apk > artifacts/permissions.txt
-"$tools/aapt" dump badging artifacts/ASTRA-alpha03-unsigned.apk > artifacts/badging.txt
-python3 ci/check-apk.py artifacts/ASTRA-alpha03-unsigned.apk artifacts/ASTRA-alpha03-TEST-debug.apk
+"$tools/aapt" dump permissions artifacts/ASTRA-unsigned.apk > artifacts/permissions.txt
+"$tools/aapt" dump badging artifacts/ASTRA-unsigned.apk > artifacts/badging.txt
+"$tools/zipalign" -c -P 16 4 artifacts/ASTRA-unsigned.apk
+python3 ci/check-release.py artifacts/badging.txt 4
+python3 ci/check-apk.py artifacts/ASTRA-unsigned.apk
 (cd artifacts; sha256sum *.apk > SHA256SUMS)
 # Export the official SDK signing CLI only as a separate, temporary CI artifact.
 mkdir -p signing-tools
