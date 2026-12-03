@@ -12,6 +12,10 @@ import javax.net.ssl.SSLSocket;
 final class TlsPolicy {
     static void configure(SSLSocket socket, String host) throws IOException {
         if (!Routes.allowedHost(host)) throw new IOException("Destination rejected");
+        configureHost(socket,host);
+    }
+    private static void configureHost(SSLSocket socket,String host)throws IOException {
+        if(!ProxyConfig.validDomain(host))throw new IOException("Destination rejected");
         List<String> supported=new ArrayList<>();
         for (String p:socket.getSupportedProtocols())
             if ("TLSv1.2".equals(p) || "TLSv1.3".equals(p)) supported.add(p);
@@ -26,6 +30,13 @@ final class TlsPolicy {
     }
     static void handshake(SSLSocket socket,String host) throws IOException {
         configure(socket,host);
+        finish(socket);
+    }
+    static void handshake(SSLSocket socket,Routes.Target target)throws IOException {
+        configureHost(socket,target.host);
+        finish(socket);
+    }
+    private static void finish(SSLSocket socket)throws IOException {
         socket.startHandshake();
         String p=socket.getSession().getProtocol();
         if (!"TLSv1.2".equals(p) && !"TLSv1.3".equals(p))

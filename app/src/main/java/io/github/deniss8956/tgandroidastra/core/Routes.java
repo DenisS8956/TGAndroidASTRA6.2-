@@ -28,24 +28,44 @@ final class Routes {
         return false;
     }
 
-    /**
-     * Resolve once, validate the address, then connect to that exact address.
-     * TLS still authenticates the original hostname, not the address or DNS answer.
-     * No DNS result may direct a raw socket at a local/private/reserved destination.
-     */
-    static List<InetAddress> destinations(int dc, String host) {
-        if (!hosts(dc,true).contains(host)) throw new IllegalArgumentException("DC/host mismatch");
+    /** Each target is generated exclusively from a reviewed or explicitly entered configuration. */
+    static final class Target {
+        final String host,path,label;
+        final int dc;
+        final boolean official;
+        private Target(String host,String path,String label,int dc,boolean official){
+            this.host=host;this.path=path;this.label=label;this.dc=dc;this.official=official;
+        }
+    }
+    static List<Target> plan(ProxyConfig cfg,int dc,boolean media){
+        if(!validDc(dc))throw new IllegalArgumentException("Unsupported DC");
+        List<Target> list=new ArrayList<>();
+        if(!cfg.relayOnly){
+            for(String host:hosts(dc,media))list.add(new Target(host,PATH,"Telegram WSS",dc,true));
+        }
+        if(cfg.relay==ProxyConfig.Relay.CF){
+            String host="kws"+dc+"."+cfg.relayDomain;
+            if(!ProxyConfig.validDomain(host))throw new IllegalArgumentException("Invalid relay host");
+            list.add(new Target(host,PATH,"свой CF WSS",dc,false));
+        }else if(cfg.relay==ProxyConfig.Relay.WORKER){
+            // ASTRA WSS-to-WSS contract, not the original Worker accepting arbitrary TCP dst.
+            list.add(new Target(cfg.relayDomain,PATH+"?dc="+dc+"&media="+(media?1:0),
+                    "свой Worker WSS",dc,false));
+        }
+        return list;
+    }
+    static List<InetAddress> destinations(ProxyConfig cfg,Target target,NetworkAccess network)
+            throws java.io.IOException {
+        if(target.official){
+            if(!hosts(target.dc,true).contains(target.host))throw new IllegalArgumentException("DC/host mismatch");
+            InetAddress manual=cfg.overrideFor(target.dc);
+            if(manual!=null)return Collections.singletonList(manual);
+        }
         Set<InetAddress> approved=new LinkedHashSet<>();
-        try {
-            for(InetAddress address:InetAddress.getAllByName(host)){
-                if(publicAddress(address))approved.add(address);
-                if(approved.size()>=3)break;
-            }
-        } catch(UnknownHostException ignored) {}
-        try {
-            InetAddress fixed=reviewedAlternative(dc);
-            if(fixed!=null && publicAddress(fixed))approved.add(fixed);
-        } catch(UnknownHostException impossible) { throw new AssertionError(impossible); }
+        for(InetAddress address:network.resolve(target.host)){
+            if(publicAddress(address))approved.add(address);
+            if(approved.size()>=2)break;
+        }
         return new ArrayList<>(approved);
     }
 
@@ -81,11 +101,6 @@ final class Routes {
         if(x==198&&(y==18||y==19||(y==51&&z==100)))return false;
         if(x==203&&y==0&&z==113)return false;
         return true;
-    }
-    // Static address inherited from Flowseal v1.12.0, not a certificate exception.
-    static InetAddress reviewedAlternative(int dc) throws UnknownHostException {
-        if (dc != 2 && dc != 4) return null;
-        return InetAddress.getByAddress(new byte[]{(byte)149, (byte)154, (byte)167, (byte)220});
     }
     private Routes() {}
 }

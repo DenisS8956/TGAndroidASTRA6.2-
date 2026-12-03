@@ -25,23 +25,37 @@ final class WssChannel implements Closeable {
         this.socket=socket; this.in=in; this.out=out;
     }
 
-    static WssChannel connect(Socket raw,String host,InetAddress address) throws IOException {
-        if (!Routes.allowedHost(host) || !Routes.publicAddress(address))
-            throw new IOException("Destination rejected");
+    static final class ConnectFailure extends IOException {
+        final String stage;
+        final int httpStatus;
+        ConnectFailure(String stage,int status,IOException cause){
+            super(stage,cause);this.stage=stage;this.httpStatus=status;
+        }
+    }
+    static final class UpgradeFailure extends IOException {
+        final int status;
+        UpgradeFailure(int status){super("WebSocket upgrade refused");this.status=status;}
+    }
+    static WssChannel connect(Socket raw,Routes.Target target,InetAddress address) throws IOException {
+        if (!Routes.publicAddress(address))throw new IOException("Destination rejected");
+        String host=target.host;
         SSLSocket tls=null;
         boolean ok=false;
+        String stage="TCP";
         try {
-            InetSocketAddress target=new InetSocketAddress(address,Routes.PORT);
-            raw.connect(target,CONNECT_MS);
+            InetSocketAddress endpoint=new InetSocketAddress(address,Routes.PORT);
+            raw.connect(endpoint,CONNECT_MS);
             raw.setSoTimeout(CONNECT_MS);
             raw.setTcpNoDelay(true);
+            stage="TLS";
             SSLSocketFactory factory=(SSLSocketFactory)SSLSocketFactory.getDefault();
             tls=(SSLSocket)factory.createSocket(raw,host,Routes.PORT,true);
             tls.setSoTimeout(CONNECT_MS);
-            TlsPolicy.handshake(tls,host);
+            TlsPolicy.handshake(tls,target);
+            stage="WSS";
             byte[] nonce=new byte[16]; Obfuscation.RANDOM.nextBytes(nonce);
             String key=Base64.getEncoder().encodeToString(nonce);
-            String request="GET "+Routes.PATH+" HTTP/1.1\r\nHost: "+host+
+            String request="GET "+target.path+" HTTP/1.1\r\nHost: "+host+
                     "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "+key+
                     "\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: binary\r\n\r\n";
             OutputStream out=new BufferedOutputStream(tls.getOutputStream());
@@ -51,6 +65,8 @@ final class WssChannel implements Closeable {
             tls.setSoTimeout(READ_MS);
             ok=true;
             return new WssChannel(tls,in,out);
+        } catch(IOException e){
+            throw new ConnectFailure(stage,e instanceof UpgradeFailure?((UpgradeFailure)e).status:0,e);
         } finally {
             if (!ok) {
                 if (tls!=null) try { tls.close(); } catch(IOException ignored) {}
@@ -62,8 +78,11 @@ final class WssChannel implements Closeable {
     static void verifyUpgrade(InputStream in,String key) throws IOException {
         int[] budget={16*1024};
         String status=line(in,budget);
-        if (!status.matches("HTTP/1\\.1 101(?: [ -~]*)?"))
-            throw new IOException("WebSocket upgrade refused");
+        if (!status.matches("HTTP/1\\.1 101(?: [ -~]*)?")){
+            int code=0;
+            if(status.matches("HTTP/1\\.[01] [0-9]{3}(?: [ -~]*)?"))code=Integer.parseInt(status.substring(9,12));
+            throw new UpgradeFailure(code);
+        }
         Map<String,String> headers=new HashMap<>();
         for (int count=0;;count++) {
             if (count>64) throw new IOException("Too many headers");
@@ -80,7 +99,8 @@ final class WssChannel implements Closeable {
         }
         if (!token(headers.get("upgrade"),"websocket") ||
             !token(headers.get("connection"),"upgrade") ||
-            !"binary".equals(headers.get("sec-websocket-protocol")) ||
+            (headers.containsKey("sec-websocket-protocol") &&
+                !"binary".equals(headers.get("sec-websocket-protocol"))) ||
             headers.containsKey("sec-websocket-extensions"))
             throw new IOException("Upgrade negotiation rejected");
         String actual=headers.get("sec-websocket-accept");

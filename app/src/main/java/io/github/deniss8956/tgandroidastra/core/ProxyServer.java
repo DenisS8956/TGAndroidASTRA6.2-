@@ -11,7 +11,9 @@ import javax.net.ssl.SSLException;
 
 /** Bounded, single-use local proxy. Never accepts an arbitrary remote address. */
 public final class ProxyServer implements AutoCloseable {
-    public static final int PORT=1443;
+    public static final int PORT=ProxyConfig.DEFAULT_PORT;
+    private final ProxyConfig config;
+    private final NetworkAccess.Provider network;
     private static final int LIMIT=12, HANDSHAKE_MS=10_000, IDLE_MS=150_000;
     private final byte[] secret;
     private final AtomicBoolean running=new AtomicBoolean();
@@ -31,7 +33,9 @@ public final class ProxyServer implements AutoCloseable {
                 new ArrayBlockingQueue<Runnable>(LIMIT),new ThreadPoolExecutor.AbortPolicy());
     }
 
-    public ProxyServer(byte[] secret) {
+    public ProxyServer(byte[] secret){this(secret,ProxyConfig.defaults(),()->NetworkAccess.SYSTEM);}
+    public ProxyServer(byte[] secret,ProxyConfig config,NetworkAccess.Provider network) {
+        this.config=Objects.requireNonNull(config);this.network=Objects.requireNonNull(network);
         if(secret.length!=16) throw new IllegalArgumentException("Expected 16-byte secret");
         int bits=0; for(byte b:secret)bits|=b;
         if(bits==0) throw new IllegalArgumentException("Zero secret forbidden");
@@ -42,13 +46,23 @@ public final class ProxyServer implements AutoCloseable {
         ServerSocket server=new ServerSocket();
         try {
             server.setReuseAddress(true);
-            server.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127,0,0,1}),PORT),32);
+            InetAddress local=InetAddress.getByName(config.bindAddress);
+            if(!local.isLoopbackAddress())throw new IOException("Non-loopback listener refused");
+            server.bind(new InetSocketAddress(local,config.port),32);
         } catch(IOException e) { closeSocket(server); close(); throw e; }
         listener=server;
         running.set(true);
         watchdog.scheduleAtFixedRate(this::expire,5,5,TimeUnit.SECONDS);
         Thread acceptor=new Thread(this::acceptLoop,"astra-loopback");
         acceptor.start();
+        DiagnosticLog.add("Локальный сервер запущен");
+    }
+    public ProxyConfig configuration(){return config;}
+    public static boolean probe(ProxyConfig config,NetworkAccess.Provider provider,int dc,boolean media){
+        DiagnosticLog.add("Тест DC"+dc+" · без данных Telegram");
+        try(WssChannel ws=Dialer.open(config,dc,media,provider,s->true,DiagnosticLog::add,t->{})){
+            DiagnosticLog.add("Тест: WSS установлен, MTProto не проверялся");return true;
+        }catch(IOException|RuntimeException e){DiagnosticLog.add("Тест: ни один настроенный WSS не доступен");return false;}
     }
 
     private void acceptLoop() {
@@ -112,19 +126,9 @@ public final class ProxyServer implements AutoCloseable {
         void touch(){progress.set(System.nanoTime());}
 
         private WssChannel open(Obfuscation.Client client) throws IOException {
-            IOException last=null;
-            for(String host:Routes.hosts(client.dc,client.media)) {
-                for(InetAddress address:Routes.destinations(client.dc,host)){
-                    Socket raw=new Socket(Proxy.NO_PROXY);
-                    if(!attach(raw))throw new IOException("Session closed");
-                    try {
-                        WssChannel ws=WssChannel.connect(raw,host,address);
-                        touch();return ws;
-                    } catch(SSLException e){tlsErrors.incrementAndGet();last=e;closeSocket(raw);}
-                      catch(IOException e){last=e;closeSocket(raw);}
-                }
-            }
-            throw new IOException("No authenticated Telegram route",last);
+            WssChannel ws=Dialer.open(config,client.dc,client.media,network,this::attach,
+                    DiagnosticLog::add,t->{if(t)tlsErrors.incrementAndGet();});
+            touch();return ws;
         }
 
         @Override public void run() {
@@ -144,7 +148,7 @@ public final class ProxyServer implements AutoCloseable {
                 try {
                     client=Obfuscation.accept(header,key);
                     if(!replay.admit(header)) throw new GeneralSecurityException("Replay");
-                } catch(GeneralSecurityException e){rejected.incrementAndGet();return;}
+                } catch(GeneralSecurityException e){rejected.incrementAndGet();if(config.verbose)DiagnosticLog.add("Локальная инициализация отклонена");return;}
                 finally {Arrays.fill(key,(byte)0);key=null;Arrays.fill(header,(byte)0);}
                 touch();
                 Obfuscation.Relay relay=Obfuscation.relay(client);
@@ -166,27 +170,27 @@ public final class ProxyServer implements AutoCloseable {
                                 if(encoded!=null)Arrays.fill(encoded,(byte)0);
                             }
                         }
-                    } catch(IOException|GeneralSecurityException ignored) {}
-                    finally{close();ws.close();}
+                    } catch(IOException|GeneralSecurityException ignored) {
+                        if(config.verbose&&running.get())DiagnosticLog.add("Входящий поток завершён");
+                    }finally{close();ws.close();}
                 });
-                byte[] buf=new byte[32768];
-                try {
+                byte[] buf=new byte[config.bufferKiB*1024];
+                try(PacketFramer framer=new PacketFramer(client.tag)) {
                     int n;
                     while(running.get() && (n=in.read(buf))!=-1) {
                         if(n==0)continue;
                         byte[] plain=Obfuscation.transform(client.fromClient,buf,0,n);
-                        byte[] encoded=null;
                         try{
-                            encoded=Obfuscation.transform(relay.toServer,plain,0,plain.length);
-                            ws.send(encoded);uploaded.addAndGet(n);touch();
-                        }finally{
-                            Arrays.fill(plain,(byte)0);
-                            if(encoded!=null)Arrays.fill(encoded,(byte)0);
-                        }
+                            framer.feed(plain,packet->{
+                                byte[] encoded=Obfuscation.transform(relay.toServer,packet,0,packet.length);
+                                try{ws.send(encoded);uploaded.addAndGet(encoded.length);touch();}
+                                finally{Arrays.fill(encoded,(byte)0);}
+                            });
+                        }finally{Arrays.fill(plain,(byte)0);}
                     }
                 }finally{Arrays.fill(buf,(byte)0);}
             } catch(IOException|GeneralSecurityException|RejectedExecutionException e) {
-                if(running.get()) failures.incrementAndGet();
+                if(running.get()){failures.incrementAndGet();if(config.verbose)DiagnosticLog.add("Сессия завершена с сетевой ошибкой");}
             } finally {
                 Arrays.fill(header,(byte)0);if(key!=null)Arrays.fill(key,(byte)0);
                 close(); if(channel!=null)channel.close();
