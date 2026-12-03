@@ -57,7 +57,8 @@ final class WssChannel implements Closeable {
             String key=Base64.getEncoder().encodeToString(nonce);
             String request="GET "+target.path+" HTTP/1.1\r\nHost: "+host+
                     "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "+key+
-                    "\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: binary\r\n\r\n";
+                    "\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: binary\r\n"+
+                    (target.token.isEmpty()?"":"Authorization: Bearer "+target.token+"\r\n")+"\r\n";
             OutputStream out=new BufferedOutputStream(tls.getOutputStream());
             DataInputStream in=new DataInputStream(new BufferedInputStream(tls.getInputStream()));
             out.write(request.getBytes(StandardCharsets.US_ASCII)); out.flush();

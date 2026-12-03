@@ -14,7 +14,8 @@ import java.util.Arrays;
 public final class SettingsActivity extends Activity {
     private static final int BG=0xff101820,TEXT=0xfff0f5f8,MUTED=0xffadc0ce;
     private LinearLayout root;
-    private EditText bind,port,key,dc,domain,buffer;
+    private EditText bind,port,key,dc,domain,buffer,workerToken;
+    private Button generateWorkerToken;
     private Spinner network,relay;
     private CheckBox relayOnly,verbose;
     private Button save;
@@ -66,10 +67,18 @@ public final class SettingsActivity extends Activity {
         relay=spinner(new String[]{"Выключено — только Telegram","Cloudflare: свой базовый домен","Worker ASTRA: свой домен"});
         domain=field("DNS-имя своего домена",false,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         relayOnly=check("Использовать только выбранный ретранслятор");
+        workerToken=field("Отдельный токен Worker",false,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        generateWorkerToken=button("Сгенерировать токен Worker",()->{
+            byte[] token=new byte[32];new java.security.SecureRandom().nextBytes(token);
+            try{workerToken.setText(java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(token));}
+            finally{Arrays.fill(token,(byte)0);}
+        });
         hint("По умолчанию список пуст. CF: имя kws<DC>.<ваш домен>. Worker: контракт ASTRA WSS → WSS, не старый TCP Worker. TLS до указанного домена обязателен. За защиту следующего участка отвечает владелец сервера.");
         relay.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
             public void onItemSelected(AdapterView<?> p,View v,int pos,long id){
                 domain.setEnabled(pos!=0);relayOnly.setEnabled(pos!=0);
+                workerToken.setVisibility(pos==2?View.VISIBLE:View.GONE);
+                generateWorkerToken.setVisibility(pos==2?View.VISIBLE:View.GONE);
             }
             public void onNothingSelected(AdapterView<?> p){}
         });
@@ -104,6 +113,7 @@ public final class SettingsActivity extends Activity {
     private void fill(ProxyConfig c,String secret){
         bind.setText(c.bindAddress);port.setText(String.valueOf(c.port));key.setText(secret);
         dc.setText(c.dcRules);relay.setSelection(c.relay.ordinal());domain.setText(c.relayDomain);
+        workerToken.setText(c.workerToken);
         relayOnly.setChecked(c.relayOnly);network.setSelection(c.directNetwork?1:0);
         buffer.setText(String.valueOf(c.bufferKiB));verbose.setChecked(c.verbose);
     }
@@ -114,7 +124,7 @@ public final class SettingsActivity extends Activity {
             cfg=new ProxyConfig(bind.getText().toString(),Integer.parseInt(port.getText().toString().trim()),
                     dc.getText().toString(),ProxyConfig.Relay.values()[relay.getSelectedItemPosition()],
                     domain.getText().toString(),relayOnly.isChecked(),network.getSelectedItemPosition()==1,
-                    Integer.parseInt(buffer.getText().toString().trim()),verbose.isChecked());
+                    Integer.parseInt(buffer.getText().toString().trim()),verbose.isChecked(),workerToken.getText().toString());
             byte[] validation=ProxyConfig.parseSecret(key.getText().toString());
             Arrays.fill(validation,(byte)0);
         }catch(NumberFormatException e){message("Введите корректные числовые значения порта и буфера.");return;}

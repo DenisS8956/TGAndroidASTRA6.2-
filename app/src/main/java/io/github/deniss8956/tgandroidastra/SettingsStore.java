@@ -65,7 +65,7 @@ final class SettingsStore {
             ProxyConfig cfg=new ProxyConfig(j.getString("bind"),j.getInt("port"),j.getString("dc"),
                     ProxyConfig.Relay.valueOf(j.getString("relay")),j.getString("domain"),
                     j.getBoolean("relayOnly"),j.getBoolean("directNetwork"),
-                    j.getInt("buffer"),j.getBoolean("verbose"));
+                    j.getInt("buffer"),j.getBoolean("verbose"),j.optString("workerToken",""));
             secret=ProxyConfig.parseSecret(j.getString("secret"));
             return new Stored(cfg,secret);
         }finally{
@@ -82,7 +82,7 @@ final class SettingsStore {
         j.put("version",2);j.put("bind",cfg.bindAddress);j.put("port",cfg.port);
         j.put("dc",cfg.dcRules);j.put("relay",cfg.relay.name());j.put("domain",cfg.relayDomain);
         j.put("relayOnly",cfg.relayOnly);j.put("directNetwork",cfg.directNetwork);
-        j.put("buffer",cfg.bufferKiB);j.put("verbose",cfg.verbose);
+        j.put("buffer",cfg.bufferKiB);j.put("verbose",cfg.verbose);j.put("workerToken",cfg.workerToken);
         j.put("secret",ProxyConfig.hex(secret));
         byte[] plain=j.toString().getBytes(StandardCharsets.UTF_8),encrypted=null;
         AtomicFile f=file(c);FileOutputStream stream=null;

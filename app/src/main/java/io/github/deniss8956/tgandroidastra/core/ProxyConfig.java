@@ -8,7 +8,7 @@ import java.security.SecureRandom;
 public final class ProxyConfig {
     public static final int DEFAULT_PORT=10888;
     public enum Relay { NONE, CF, WORKER }
-    public final String bindAddress, dcRules, relayDomain;
+    public final String bindAddress, dcRules, relayDomain, workerToken;
     public final int port, bufferKiB;
     public final boolean directNetwork, relayOnly, verbose;
     public final Relay relay;
@@ -16,6 +16,10 @@ public final class ProxyConfig {
 
     public ProxyConfig(String bind,int port,String rules,Relay relay,String domain,
                        boolean relayOnly,boolean directNetwork,int bufferKiB,boolean verbose) {
+        this(bind,port,rules,relay,domain,relayOnly,directNetwork,bufferKiB,verbose,"");
+    }
+    public ProxyConfig(String bind,int port,String rules,Relay relay,String domain,
+                       boolean relayOnly,boolean directNetwork,int bufferKiB,boolean verbose,String workerToken) {
         InetAddress local=parseV4(bind.trim());
         if(!local.isLoopbackAddress())throw new IllegalArgumentException("Локальный IP должен быть в диапазоне 127.0.0.0/8.");
         if(port<1024||port>65535)throw new IllegalArgumentException("Порт: 1024–65535.");
@@ -42,6 +46,12 @@ public final class ProxyConfig {
         if(relay==null)throw new IllegalArgumentException("Неизвестный режим.");
         if(relay!=Relay.NONE&&d.isEmpty())throw new IllegalArgumentException("Укажите собственный домен ретранслятора.");
         if(relay==Relay.CF&&d.length()>240)throw new IllegalArgumentException("Слишком длинный домен.");
+        String token=workerToken.trim();
+        if(relay==Relay.WORKER&&!token.matches("[A-Za-z0-9_-]{32,128}"))
+            throw new IllegalArgumentException("Для Worker нужен отдельный токен 32–128 символов A–Z, a–z, 0–9, _ или -.");
+        if(!token.isEmpty()&&!token.matches("[A-Za-z0-9_-]{32,128}"))
+            throw new IllegalArgumentException("Некорректный токен Worker.");
+        this.workerToken=token;
         this.bindAddress=local.getHostAddress();this.port=port;this.dcRules=normalized.toString();
         this.overrides=Collections.unmodifiableMap(map);
         this.relay=relay;this.relayDomain=d;this.relayOnly=relay!=Relay.NONE&&relayOnly;

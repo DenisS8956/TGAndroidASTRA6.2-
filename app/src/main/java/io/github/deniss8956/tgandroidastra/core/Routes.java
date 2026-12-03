@@ -30,27 +30,27 @@ final class Routes {
 
     /** Each target is generated exclusively from a reviewed or explicitly entered configuration. */
     static final class Target {
-        final String host,path,label;
+        final String host,path,label,token;
         final int dc;
         final boolean official;
-        private Target(String host,String path,String label,int dc,boolean official){
-            this.host=host;this.path=path;this.label=label;this.dc=dc;this.official=official;
+        private Target(String host,String path,String label,int dc,boolean official,String token){
+            this.host=host;this.path=path;this.label=label;this.dc=dc;this.official=official;this.token=token;
         }
     }
     static List<Target> plan(ProxyConfig cfg,int dc,boolean media){
         if(!validDc(dc))throw new IllegalArgumentException("Unsupported DC");
         List<Target> list=new ArrayList<>();
         if(!cfg.relayOnly){
-            for(String host:hosts(dc,media))list.add(new Target(host,PATH,"Telegram WSS",dc,true));
+            for(String host:hosts(dc,media))list.add(new Target(host,PATH,"Telegram WSS",dc,true,""));
         }
         if(cfg.relay==ProxyConfig.Relay.CF){
             String host="kws"+dc+"."+cfg.relayDomain;
             if(!ProxyConfig.validDomain(host))throw new IllegalArgumentException("Invalid relay host");
-            list.add(new Target(host,PATH,"свой CF WSS",dc,false));
+            list.add(new Target(host,PATH,"свой CF WSS",dc,false,""));
         }else if(cfg.relay==ProxyConfig.Relay.WORKER){
             // ASTRA WSS-to-WSS contract, not the original Worker accepting arbitrary TCP dst.
             list.add(new Target(cfg.relayDomain,PATH+"?dc="+dc+"&media="+(media?1:0),
-                    "свой Worker WSS",dc,false));
+                    "свой Worker WSS",dc,false,cfg.workerToken));
         }
         return list;
     }
