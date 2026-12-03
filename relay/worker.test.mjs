@@ -28,5 +28,5 @@ try{
   assert.equal(calls,1);
   globalThis.fetch=async()=>({status:302,webSocket:null,headers:new Headers({"Location":"https://other.invalid"})});
   assert.equal((await worker.fetch(req("/apiws?dc=4&media=0"),env)).status,502);
-  console.log("Worker policy tests: PASS (12 assertions, synthetic fetch)");
+  console.log("Worker policy tests: PASS (synthetic fetch, authentication and route checks)");
 }finally{globalThis.fetch=original;}

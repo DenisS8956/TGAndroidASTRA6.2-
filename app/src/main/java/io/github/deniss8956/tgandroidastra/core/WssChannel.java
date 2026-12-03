@@ -6,12 +6,18 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /** Minimal bounded RFC6455 binary stream. No redirects, extensions, or downgrade. */
 final class WssChannel implements Closeable {
     static final int CONNECT_MS=10_000, READ_MS=120_000;
+    private static final ScheduledThreadPoolExecutor DEADLINES=new ScheduledThreadPoolExecutor(1,r->{
+        Thread t=new Thread(r,"astra-wss-deadline");t.setDaemon(true);return t;
+    });
+    static {DEADLINES.setRemoveOnCancelPolicy(true);}
     static final int MAX_FRAME=2*1024*1024, MAX_MESSAGE=8*1024*1024;
     private static final String GUID="258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private final SSLSocket socket;
@@ -26,6 +32,7 @@ final class WssChannel implements Closeable {
     }
 
     static final class ConnectFailure extends IOException {
+        private static final long serialVersionUID=1L;
         final String stage;
         final int httpStatus;
         ConnectFailure(String stage,int status,IOException cause){
@@ -33,6 +40,7 @@ final class WssChannel implements Closeable {
         }
     }
     static final class UpgradeFailure extends IOException {
+        private static final long serialVersionUID=1L;
         final int status;
         UpgradeFailure(int status){super("WebSocket upgrade refused");this.status=status;}
     }
@@ -42,6 +50,11 @@ final class WssChannel implements Closeable {
         SSLSocket tls=null;
         boolean ok=false;
         String stage="TCP";
+        // Per-read timeouts alone do not stop a peer trickling data indefinitely.
+        AtomicBoolean finished=new AtomicBoolean();
+        ScheduledFuture<?> deadline=DEADLINES.schedule(()->{
+            if(finished.compareAndSet(false,true))try{raw.close();}catch(IOException ignored){}
+        },15,TimeUnit.SECONDS);
         try {
             InetSocketAddress endpoint=new InetSocketAddress(address,Routes.PORT);
             raw.connect(endpoint,CONNECT_MS);
@@ -64,11 +77,13 @@ final class WssChannel implements Closeable {
             out.write(request.getBytes(StandardCharsets.US_ASCII)); out.flush();
             verifyUpgrade(in,key);
             tls.setSoTimeout(READ_MS);
+            if(!finished.compareAndSet(false,true))throw new SocketTimeoutException("Connection deadline");
             ok=true;
             return new WssChannel(tls,in,out);
         } catch(IOException e){
             throw new ConnectFailure(stage,e instanceof UpgradeFailure?((UpgradeFailure)e).status:0,e);
         } finally {
+            finished.set(true);deadline.cancel(false);
             if (!ok) {
                 if (tls!=null) try { tls.close(); } catch(IOException ignored) {}
                 try { raw.close(); } catch(IOException ignored) {}
