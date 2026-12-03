@@ -64,6 +64,17 @@ assert 'PORT = 443' in (base/'Routes.java').read_text()
 assert 'local.isLoopbackAddress()' in (base/'ProxyServer.java').read_text()
 assert 'isLoopbackAddress()' in (base/'ProxyConfig.java').read_text()
 assert 'setPrimaryClip(clip)' in (src/'java/io/github/deniss8956/tgandroidastra/MainActivity.java').read_text()
-assert 'getNoBackupFilesDir()' in (src/'java/io/github/deniss8956/tgandroidastra/SettingsStore.java').read_text()
+appcode=src/'java/io/github/deniss8956/tgandroidastra'
+assert 'getNoBackupFilesDir()' in (appcode/'AppData.java').read_text()
+assert '"astra/config"' in (appcode/'AppData.java').read_text()
+assert 'AppData.settings(c)' in (appcode/'SettingsStore.java').read_text()
+assert 'AppData.cleanLegacy(c)' in (appcode/'SettingsStore.java').read_text()
+assert 'loadOrCreate' not in (appcode/'SecretStore.java').read_text()
+for f in appcode.rglob('*.java'):
+    assert not re.search(r'getExternalFilesDir|getExternalStorageDirectory|getCacheDir|getExternalCacheDir',f.read_text()),str(f)
+gradle=(root/'app/build.gradle').read_text()
+assert "applicationId 'io.github.deniss8956.tgandroidastra'" in gradle
+assert int(re.search(r'versionCode\s+(\d+)',gradle).group(1))>=4
+assert re.fullmatch(r'[0-9a-f]{64}',(root/'ci/release-cert.sha256').read_text().strip())
 assert 'AES/GCM/NoPadding' in (src/'java/io/github/deniss8956/tgandroidastra/SettingsStore.java').read_text()
 print("Policy regression guard: PASS")

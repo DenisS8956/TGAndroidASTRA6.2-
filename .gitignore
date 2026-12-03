@@ -11,3 +11,9 @@ local.properties
 *.iml
 out/
 artifacts/
+
+*signing-password*
+*.key
+signing-tools/
+unsigned/
+signed/

@@ -24,7 +24,7 @@ final class SettingsStore {
         Stored(ProxyConfig config,byte[] secret){this.config=config;this.secret=secret.clone();}
         @Override public void close(){Arrays.fill(secret,(byte)0);}
     }
-    private static AtomicFile file(Context c){return new AtomicFile(new File(c.getNoBackupFilesDir(),"settings.v2"));}
+    private static AtomicFile file(Context c)throws IOException{return AppData.settings(c);}
     private static KeyStore keystore()throws Exception{
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);return ks;
     }
@@ -41,15 +41,24 @@ final class SettingsStore {
     }
     static synchronized Stored load(Context c)throws Exception {
         AtomicFile f=file(c);
-        if(!f.getBaseFile().exists()&&!new File(f.getBaseFile().getPath()+".bak").exists()){
-            // Preserve a previously generated local key, but never import legacy remote routes.
-            byte[] secret=SecretStore.loadOrCreate(c);
-            try{
-                Stored initial=new Stored(ProxyConfig.defaults(),secret);
-                try{save(c,initial.config,initial.secret);return initial;}
-                catch(Exception e){initial.close();throw e;}
-            }finally{Arrays.fill(secret,(byte)0);}
+        if(AppData.present(f))return read(f);
+        AtomicFile old=AppData.legacySettings(c);
+        if(AppData.present(old)){
+            // Validate and commit first. A failed migration never deletes the old record.
+            try(Stored previous=read(old)){
+                save(c,previous.config,previous.secret);
+                return new Stored(previous.config,previous.secret);
+            }
         }
+        byte[] secret=AppData.present(AppData.legacySecret(c))
+                ?SecretStore.loadLegacy(c):ProxyConfig.newSecret();
+        try{
+            Stored initial=new Stored(ProxyConfig.defaults(),secret);
+            try{save(c,initial.config,initial.secret);return initial;}
+            catch(Exception e){initial.close();throw e;}
+        }finally{Arrays.fill(secret,(byte)0);}
+    }
+    private static Stored read(AtomicFile f)throws Exception{
         byte[] record=null,plain=null,secret=null;
         try(DataInputStream in=new DataInputStream(f.openRead())){
             int n=in.readInt();
@@ -95,6 +104,21 @@ final class SettingsStore {
             DataOutputStream out=new DataOutputStream(stream);
             out.writeInt(iv.length+encrypted.length);out.write(iv);out.write(encrypted);out.flush();
             f.finishWrite(stream);stream=null;
+            // AtomicFile may report an internal filesystem error via Android logging.
+            // Verify the exact committed ciphertext before removing legacy data.
+            byte[] actual=new byte[iv.length+encrypted.length];
+            try(DataInputStream check=new DataInputStream(f.openRead())){
+                if(check.readInt()!=actual.length)throw new IOException("Settings commit length");
+                check.readFully(actual);
+                if(check.read()!=-1)throw new IOException("Settings commit tail");
+                byte[] expected=new byte[actual.length];
+                System.arraycopy(iv,0,expected,0,iv.length);
+                System.arraycopy(encrypted,0,expected,iv.length,encrypted.length);
+                try{
+                    if(!MessageDigest.isEqual(actual,expected))throw new IOException("Settings commit mismatch");
+                }finally{Arrays.fill(expected,(byte)0);}
+            }finally{Arrays.fill(actual,(byte)0);}
+            AppData.cleanLegacy(c);
         }catch(Exception e){if(stream!=null)f.failWrite(stream);throw e;}
         finally{Arrays.fill(plain,(byte)0);if(encrypted!=null)Arrays.fill(encrypted,(byte)0);}
     }

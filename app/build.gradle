@@ -10,8 +10,8 @@ android {
         applicationId 'io.github.deniss8956.tgandroidastra'
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName '0.1.0-alpha03'
+        versionCode 4
+        versionName '0.1.0-alpha04'
     }
     buildTypes {
         debug {
@@ -31,4 +31,5 @@ android {
         buildConfig false
     }
 }
-// No third-party runtime dependencies. The release is intentionally unsigned.
+// Stable applicationId must not change. CI builds unsigned release; only the pinned owner key may sign it.
+// Debug (.test) is for local developers only and is never published as an upgrade.

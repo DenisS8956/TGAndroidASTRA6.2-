@@ -13,16 +13,17 @@ printf '%s  %s\n' "$sha" "$work/gradle.zip" | sha256sum --check
 unzip -q "$work/gradle.zip" -d "$work"
 export GRADLE_USER_HOME="$work/gradle-home"
 gradle="$work/gradle-8.13/bin/gradle"
-"$gradle" --no-daemon --console=plain :app:lintRelease :app:assembleRelease :app:assembleDebug
+"$gradle" --no-daemon --console=plain :app:lintRelease :app:assembleRelease
 mkdir -p artifacts
 "$gradle" --no-daemon --console=plain :app:dependencies --configuration releaseRuntimeClasspath \
     > artifacts/runtime-dependencies.txt
-cp app/build/outputs/apk/release/app-release-unsigned.apk artifacts/ASTRA-alpha03-unsigned.apk
-cp app/build/outputs/apk/debug/app-debug.apk artifacts/ASTRA-alpha03-TEST-debug.apk
+cp app/build/outputs/apk/release/app-release-unsigned.apk artifacts/ASTRA-unsigned.apk
 tools="$ANDROID_HOME/build-tools/36.0.0"
-"$tools/apksigner" verify --verbose --print-certs artifacts/ASTRA-alpha03-TEST-debug.apk \
-    > artifacts/test-signature.txt
 "$tools/aapt" dump permissions artifacts/ASTRA-alpha03-unsigned.apk > artifacts/permissions.txt
 "$tools/aapt" dump badging artifacts/ASTRA-alpha03-unsigned.apk > artifacts/badging.txt
 python3 ci/check-apk.py artifacts/ASTRA-alpha03-unsigned.apk artifacts/ASTRA-alpha03-TEST-debug.apk
 (cd artifacts; sha256sum *.apk > SHA256SUMS)
+# Export the official SDK signing CLI only as a separate, temporary CI artifact.
+mkdir -p signing-tools
+cp "$tools/lib/apksigner.jar" signing-tools/apksigner.jar
+(cd signing-tools; sha256sum apksigner.jar > SHA256SUMS)
