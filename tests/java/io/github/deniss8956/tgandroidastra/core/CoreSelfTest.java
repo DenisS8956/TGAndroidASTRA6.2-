@@ -92,6 +92,10 @@ public final class CoreSelfTest {
         ProxyServer.ReplayGuard replay=new ProxyServer.ReplayGuard();
         check(replay.admit(header),"first init admitted");
         check(!replay.admit(header),"replayed init refused");
+        byte[] changed=header.clone();changed[63]^=1;
+        check(!replay.admit(changed),"same transport material with changed tail refused");
+        changed=header.clone();changed[0]^=1;
+        check(!replay.admit(changed),"same transport material with changed prefix refused");
         replay.clear();
         check(replay.admit(header),"new lifecycle");
     }
@@ -107,6 +111,14 @@ public final class CoreSelfTest {
         fails(IllegalArgumentException.class,()->Routes.hosts(10001,false),"test DC not supported");
         check("149.154.167.220".equals(Routes.reviewedAlternative(2).getHostAddress()),"reviewed alternative");
         check(Routes.reviewedAlternative(1)==null,"no arbitrary alternative");
+        for(String bad:new String[]{"0.0.0.0","10.0.0.1","127.0.0.1","169.254.169.254",
+                "172.16.0.1","192.168.1.1","100.64.0.1","192.0.2.1","198.18.0.1",
+                "198.51.100.1","203.0.113.1","224.0.0.1","240.0.0.1","::","::1",
+                "fe80::1","fc00::1","2001:db8::1","2002:7f00:1::","64:ff9b::7f00:1"})
+            check(!Routes.publicAddress(InetAddress.getByName(bad)),"private/reserved address rejected: "+bad);
+        for(String good:new String[]{"149.154.167.220","2001:67c:4e8::a","64:ff9b::959a:a7dc"})
+            check(Routes.publicAddress(InetAddress.getByName(good)),"public address accepted");
+        fails(IllegalArgumentException.class,()->Routes.destinations(1,"kws2.web.telegram.org"),"DC host mismatch");
     }
 
     private static InputStream ascii(String s){return new ByteArrayInputStream(s.getBytes(StandardCharsets.US_ASCII));}

@@ -25,14 +25,13 @@ final class WssChannel implements Closeable {
         this.socket=socket; this.in=in; this.out=out;
     }
 
-    static WssChannel connect(Socket raw,String host,InetAddress alternative) throws IOException {
-        if (!Routes.allowedHost(host)) throw new IOException("Destination rejected");
+    static WssChannel connect(Socket raw,String host,InetAddress address) throws IOException {
+        if (!Routes.allowedHost(host) || !Routes.publicAddress(address))
+            throw new IOException("Destination rejected");
         SSLSocket tls=null;
         boolean ok=false;
         try {
-            InetSocketAddress target=alternative==null
-                    ? new InetSocketAddress(host,Routes.PORT)
-                    : new InetSocketAddress(alternative,Routes.PORT);
+            InetSocketAddress target=new InetSocketAddress(address,Routes.PORT);
             raw.connect(target,CONNECT_MS);
             raw.setSoTimeout(CONNECT_MS);
             raw.setTcpNoDelay(true);

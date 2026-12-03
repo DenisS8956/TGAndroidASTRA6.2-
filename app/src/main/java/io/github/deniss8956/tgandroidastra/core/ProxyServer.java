@@ -17,14 +17,19 @@ public final class ProxyServer implements AutoCloseable {
     private final AtomicBoolean running=new AtomicBoolean();
     private final Semaphore slots=new Semaphore(LIMIT);
     private final Set<Session> active=ConcurrentHashMap.newKeySet();
-    private final ExecutorService workers=Executors.newFixedThreadPool(LIMIT);
-    private final ExecutorService receivers=Executors.newFixedThreadPool(LIMIT);
+    private final ExecutorService workers=boundedExecutor();
+    private final ExecutorService receivers=boundedExecutor();
     private final ScheduledExecutorService watchdog=Executors.newSingleThreadScheduledExecutor();
     private final ReplayGuard replay=new ReplayGuard();
     private final AtomicLong uploaded=new AtomicLong(), downloaded=new AtomicLong(),
             rejected=new AtomicLong(), tlsErrors=new AtomicLong(), failures=new AtomicLong();
     private volatile ServerSocket listener;
     private volatile boolean disposed;
+
+    private static ExecutorService boundedExecutor(){
+        return new ThreadPoolExecutor(LIMIT,LIMIT,0L,TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(LIMIT),new ThreadPoolExecutor.AbortPolicy());
+    }
 
     public ProxyServer(byte[] secret) {
         if(secret.length!=16) throw new IllegalArgumentException("Expected 16-byte secret");
@@ -109,12 +114,11 @@ public final class ProxyServer implements AutoCloseable {
         private WssChannel open(Obfuscation.Client client) throws IOException {
             IOException last=null;
             for(String host:Routes.hosts(client.dc,client.media)) {
-                InetAddress alternative=Routes.reviewedAlternative(client.dc);
-                for(int attempt=0;attempt<(alternative==null?1:2);attempt++){
+                for(InetAddress address:Routes.destinations(client.dc,host)){
                     Socket raw=new Socket(Proxy.NO_PROXY);
                     if(!attach(raw))throw new IOException("Session closed");
                     try {
-                        WssChannel ws=WssChannel.connect(raw,host,attempt==0?null:alternative);
+                        WssChannel ws=WssChannel.connect(raw,host,address);
                         touch();return ws;
                     } catch(SSLException e){tlsErrors.incrementAndGet();last=e;closeSocket(raw);}
                       catch(IOException e){last=e;closeSocket(raw);}
@@ -203,7 +207,11 @@ public final class ProxyServer implements AutoCloseable {
             long now=System.nanoTime();
             Iterator<Map.Entry<String,Long>> i=seen.entrySet().iterator();
             while(i.hasNext()){if(now-i.next().getValue()>TTL)i.remove();else break;}
-            String id=Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(init));
+            if(init.length!=Obfuscation.INIT)return false;
+            // Bind replay tracking to the transport key and IV, not mutable header tail.
+            MessageDigest hash=MessageDigest.getInstance("SHA-256");
+            hash.update(init,8,48);
+            String id=Base64.getEncoder().encodeToString(hash.digest());
             if(seen.containsKey(id)||seen.size()>=2048)return false;
             seen.put(id,now);return true;
         }

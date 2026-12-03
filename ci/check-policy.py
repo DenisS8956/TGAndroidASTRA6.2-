@@ -50,7 +50,9 @@ wss=(base/'WssChannel.java').read_text()
 assert 'SSLSocketFactory.getDefault()' in wss
 assert wss.index('TlsPolicy.handshake(tls,host)')<wss.index('out.write(request')
 assert 'expectedAccept(key)' in wss
-assert 'new InetSocketAddress(host,Routes.PORT)' in wss
+assert 'new InetSocketAddress(address,Routes.PORT)' in wss
+assert 'Routes.publicAddress(address)' in wss
+assert 'Routes.destinations(client.dc,host)' in (base/'ProxyServer.java').read_text()
 assert 'PORT = 443' in (base/'Routes.java').read_text()
 assert 'new byte[]{127,0,0,1}' in (base/'ProxyServer.java').read_text()
 print("Policy regression guard: PASS")

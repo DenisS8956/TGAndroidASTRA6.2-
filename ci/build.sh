@@ -17,12 +17,12 @@ gradle="$work/gradle-8.13/bin/gradle"
 mkdir -p artifacts
 "$gradle" --no-daemon --console=plain :app:dependencies --configuration releaseRuntimeClasspath \
     > artifacts/runtime-dependencies.txt
-cp app/build/outputs/apk/release/app-release-unsigned.apk artifacts/ASTRA-alpha01-unsigned.apk
-cp app/build/outputs/apk/debug/app-debug.apk artifacts/ASTRA-alpha01-TEST-debug.apk
+cp app/build/outputs/apk/release/app-release-unsigned.apk artifacts/ASTRA-alpha02-unsigned.apk
+cp app/build/outputs/apk/debug/app-debug.apk artifacts/ASTRA-alpha02-TEST-debug.apk
 tools="$ANDROID_HOME/build-tools/36.0.0"
-"$tools/apksigner" verify --verbose --print-certs artifacts/ASTRA-alpha01-TEST-debug.apk \
+"$tools/apksigner" verify --verbose --print-certs artifacts/ASTRA-alpha02-TEST-debug.apk \
     > artifacts/test-signature.txt
-"$tools/aapt" dump permissions artifacts/ASTRA-alpha01-unsigned.apk > artifacts/permissions.txt
-"$tools/aapt" dump badging artifacts/ASTRA-alpha01-unsigned.apk > artifacts/badging.txt
-python3 ci/check-apk.py artifacts/ASTRA-alpha01-unsigned.apk artifacts/ASTRA-alpha01-TEST-debug.apk
+"$tools/aapt" dump permissions artifacts/ASTRA-alpha02-unsigned.apk > artifacts/permissions.txt
+"$tools/aapt" dump badging artifacts/ASTRA-alpha02-unsigned.apk > artifacts/badging.txt
+python3 ci/check-apk.py artifacts/ASTRA-alpha02-unsigned.apk artifacts/ASTRA-alpha02-TEST-debug.apk
 (cd artifacts; sha256sum *.apk > SHA256SUMS)

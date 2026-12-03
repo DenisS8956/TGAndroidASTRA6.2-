@@ -2,7 +2,7 @@
 
 The tests intentionally run against synthetic local data. They are not a live Telegram compatibility test.
 
-1. Java core (JDK 17/21): independent AES-CTR fixture, stream continuity, signed DC mapping and allowed tags, wrong secret / invalid DC, replay guard, strict host allowlist, HTTP upgrade verification, invalid and fragmented WebSocket frames, listener lifecycle and connection cap.
+1. Java core (JDK 17/21): independent AES-CTR fixture, stream continuity, signed DC mapping and allowed tags, wrong secret / invalid DC, replay guard including modified headers, strict host/DC allowlist and private/reserved IP rejection, HTTP upgrade verification, invalid and fragmented WebSocket frames, listener lifecycle and connection cap.
 2. TLS (JDK 17/21): use a disposable locally generated certificate; valid chain + matching name pass TLS 1.2 and 1.3, wrong name fails even when issuer is trusted, untrusted certificate fails, unapproved destinations and old protocol versions are rejected.
 3. Static regression checks: exact manifest permissions, backup restrictions, system CA config, prohibited code patterns, production network call sites, absence of native/DEX archives in source.
 4. Android compile/lint and APK structure/permissions/signature check.
