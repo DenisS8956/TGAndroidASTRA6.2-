@@ -109,16 +109,59 @@ public final class CoreSelfTest {
                 "kws1.web.telegram.org\r\nHost: evil.invalid"})check(!Routes.allowedHost(bad),"route rejected");
         fails(IllegalArgumentException.class,()->Routes.hosts(0,false),"DC zero");
         fails(IllegalArgumentException.class,()->Routes.hosts(10001,false),"test DC not supported");
-        check("149.154.167.220".equals(Routes.reviewedAlternative(2).getHostAddress()),"reviewed alternative");
-        check(Routes.reviewedAlternative(1)==null,"no arbitrary alternative");
+        ProxyConfig defaults=ProxyConfig.defaults();
+        check(defaults.dcRules.isEmpty()&&defaults.relay==ProxyConfig.Relay.NONE&&defaults.relayDomain.isEmpty(),"no default DC override or relay");
+        check(defaults.port==ProxyConfig.DEFAULT_PORT&&!defaults.directNetwork,"system network default");
         for(String bad:new String[]{"0.0.0.0","10.0.0.1","127.0.0.1","169.254.169.254",
                 "172.16.0.1","192.168.1.1","100.64.0.1","192.0.2.1","198.18.0.1",
                 "198.51.100.1","203.0.113.1","224.0.0.1","240.0.0.1","::","::1",
                 "fe80::1","fc00::1","2001:db8::1","2002:7f00:1::","64:ff9b::7f00:1"})
             check(!Routes.publicAddress(InetAddress.getByName(bad)),"private/reserved address rejected: "+bad);
-        for(String good:new String[]{"149.154.167.220","2001:67c:4e8::a","64:ff9b::959a:a7dc"})
+        for(String good:new String[]{"8.8.8.8","2001:4860:4860::8888","64:ff9b::808:808"})
             check(Routes.publicAddress(InetAddress.getByName(good)),"public address accepted");
-        fails(IllegalArgumentException.class,()->Routes.destinations(1,"kws2.web.telegram.org"),"DC host mismatch");
+        ProxyConfig manual=new ProxyConfig("127.0.0.2",23456,"2:8.8.8.8",ProxyConfig.Relay.NONE,"",false,false,128,true);
+        check(manual.bindAddress.equals("127.0.0.2")&&manual.port==23456&&manual.bufferKiB==128,"manual configuration");
+        int[] lookups={0},binds={0};
+        NetworkAccess fake=new NetworkAccess(){
+            public InetAddress[] resolve(String host)throws IOException{
+                lookups[0]++;
+                return new InetAddress[]{InetAddress.getByName("127.0.0.1"),InetAddress.getByName("8.8.4.4")};
+            }
+            public void prepare(Socket socket)throws IOException{binds[0]++;throw new IOException("test VPN policy");}
+            public String label(){return "test network";}
+        };
+        Routes.Target t=Routes.plan(manual,2,false).get(0);
+        check(t.host.equals("kws2.web.telegram.org")&&t.token.isEmpty(),"manual IP retains official TLS hostname");
+        check(Routes.destinations(manual,t,fake).get(0).getHostAddress().equals("8.8.8.8")&&lookups[0]==0,"manual IP uses no DNS");
+        check(Routes.destinations(defaults,Routes.plan(defaults,2,false).get(0),fake)
+                .equals(Collections.singletonList(InetAddress.getByName("8.8.4.4"))),"DNS private address filtered");
+        List<String> events=new ArrayList<>();
+        fails(IOException.class,()->Dialer.open(manual,2,false,()->fake,s->true,events::add,tls->{}),"network binding denied without fallback");
+        check(binds[0]==1&&events.stream().anyMatch(x->x.contains("СЕТЬ")),"network failure diagnosed");
+        fails(IOException.class,()->Dialer.open(manual,2,false,()->{throw new IOException();},s->true,events::add,tls->{}),"no selected network");
+        for(String bad:new String[]{"0.0.0.0","192.168.1.1","127.1","127.00.0.1"})
+            fails(IllegalArgumentException.class,()->new ProxyConfig(bad,23456,"",ProxyConfig.Relay.NONE,"",false,false,64,false),"listener policy");
+        for(String bad:new String[]{"9:8.8.8.8","2:127.0.0.1","2:host.example.net","2:8.8.8.8\n2:8.8.4.4","2:8.8.8.8:443"})
+            fails(IllegalArgumentException.class,()->new ProxyConfig("127.0.0.1",23456,bad,ProxyConfig.Relay.NONE,"",false,false,64,false),"invalid DC override");
+        for(String bad:new String[]{"https://relay.example.net","relay.example.net/path","relay.example.net:443","127.0.0.1","a..example.net","a.example.net\r\nX:y"})
+            fails(IllegalArgumentException.class,()->new ProxyConfig("127.0.0.1",23456,"",ProxyConfig.Relay.CF,bad,false,false,64,false),"domain syntax");
+        fails(IllegalArgumentException.class,()->new ProxyConfig("127.0.0.1",80,"",ProxyConfig.Relay.NONE,"",false,false,64,false),"port limit");
+        fails(IllegalArgumentException.class,()->new ProxyConfig("127.0.0.1",23456,"",ProxyConfig.Relay.NONE,"",false,false,1024,false),"buffer limit");
+        ProxyConfig cf=new ProxyConfig("127.0.0.1",23456,"",ProxyConfig.Relay.CF,"Example.NET",false,false,64,false);
+        List<Routes.Target> cfPlan=Routes.plan(cf,203,false);
+        check(cfPlan.size()==2&&cfPlan.get(0).official&&cfPlan.get(1).host.equals("kws203.example.net"),"explicit CF fallback");
+        check(cfPlan.get(1).path.equals("/apiws")&&cfPlan.get(1).token.isEmpty(),"CF route has no token");
+        String token="test_fixture_only_not_a_real_secret_123";
+        ProxyConfig worker=new ProxyConfig("127.0.0.1",23456,"",ProxyConfig.Relay.WORKER,"relay.example.net",true,true,64,false,token);
+        List<Routes.Target> wp=Routes.plan(worker,4,true);
+        check(wp.size()==1&&!wp.get(0).official&&wp.get(0).host.equals("relay.example.net"),"explicit relay-only");
+        check(wp.get(0).path.equals("/apiws?dc=4&media=1")&&wp.get(0).token.equals(token),"worker fixed contract");
+        fails(IllegalArgumentException.class,()->new ProxyConfig("127.0.0.1",23456,"",ProxyConfig.Relay.WORKER,"relay.example.net",true,false,64,false),"worker requires token");
+        fails(IllegalArgumentException.class,()->new ProxyConfig("127.0.0.1",23456,"",ProxyConfig.Relay.WORKER,"relay.example.net",true,false,64,false,token+"\r\nX: bad"),"no token header injection");
+        byte[] key=ProxyConfig.newSecret();
+        check(Arrays.equals(key,ProxyConfig.parseSecret(ProxyConfig.hex(key))),"secret edit roundtrip");
+        check(Arrays.equals(key,ProxyConfig.parseSecret("dd"+ProxyConfig.hex(key))),"dd prefix accepted");
+        fails(IllegalArgumentException.class,()->ProxyConfig.parseSecret("00000000000000000000000000000000"),"zero secret rejected");
     }
 
     private static InputStream ascii(String s){return new ByteArrayInputStream(s.getBytes(StandardCharsets.US_ASCII));}
@@ -127,13 +170,17 @@ public final class CoreSelfTest {
     private static void upgrades() throws Exception {
         check("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=".equals(WssChannel.expectedAccept(WS_KEY)),"RFC6455 accept vector");
         WssChannel.verifyUpgrade(ascii(RESPONSE),WS_KEY);check(true,"valid upgrade");
+        WssChannel.verifyUpgrade(ascii(RESPONSE.replace("Sec-WebSocket-Protocol: binary\r\n","")),WS_KEY);
+        check(true,"RFC allows server to decline optional subprotocol");
+        try{WssChannel.verifyUpgrade(ascii(RESPONSE.replace("101 Switching Protocols","403 Forbidden")),WS_KEY);
+            throw new AssertionError("HTTP failure accepted");}
+        catch(WssChannel.UpgradeFailure e){check(e.status==403,"HTTP status diagnostic");}
         String[] invalid={
                 RESPONSE.replace("101 Switching Protocols","302 Found"),
                 RESPONSE.replace("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=","bad"),
                 RESPONSE.replace("Upgrade: websocket\r\n",""),
                 RESPONSE.replace("Connection: keep-alive, Upgrade","Connection: close"),
                 RESPONSE.replace("Sec-WebSocket-Protocol: binary","Sec-WebSocket-Protocol: text"),
-                RESPONSE.replace("Sec-WebSocket-Protocol: binary\r\n",""),
                 RESPONSE.replace("Upgrade: websocket","Upgrade: websocket\r\nUpgrade: websocket"),
                 RESPONSE.replace("Upgrade: websocket"," Upgrade: websocket"),
                 RESPONSE.replace("Upgrade: websocket","Upgrade: websocket\r\nSec-WebSocket-Extensions: permessage-deflate"),
@@ -174,6 +221,45 @@ public final class CoreSelfTest {
         fails(IOException.class,nested::readBinary,"nested binary frame");
     }
 
+    private static void packetFraming()throws Exception{
+        byte[] first=hex("080000001122334455667788"),second=hex("04000000aabbccdd");
+        byte[] together=new byte[first.length+second.length];
+        System.arraycopy(first,0,together,0,first.length);System.arraycopy(second,0,together,first.length,second.length);
+        for(byte tag:new byte[]{(byte)0xdd,(byte)0xee}){
+            for(int chunk=1;chunk<=together.length;chunk++){
+                List<byte[]> got=new ArrayList<>();
+                try(PacketFramer f=new PacketFramer(tag)){
+                    for(int i=0;i<together.length;i+=chunk)
+                        f.feed(Arrays.copyOfRange(together,i,Math.min(together.length,i+chunk)),b->got.add(b.clone()));
+                }
+                check(got.size()==2&&Arrays.equals(got.get(0),first)&&Arrays.equals(got.get(1),second),"transport packets across arbitrary chunking");
+            }
+        }
+        byte[] shortA=hex("821122334455667788");
+        byte[] longA=new byte[4+127*4];longA[0]=(byte)0x7f;longA[1]=127;
+        for(int i=4;i<longA.length;i++)longA[i]=(byte)i;
+        try(PacketFramer f=new PacketFramer((byte)0xef)){
+            List<byte[]> got=new ArrayList<>();
+            for(byte b:shortA)f.feed(new byte[]{b},x->got.add(x.clone()));
+            for(int i=0;i<longA.length;i+=13)f.feed(Arrays.copyOfRange(longA,i,Math.min(longA.length,i+13)),x->got.add(x.clone()));
+            check(got.size()==2&&Arrays.equals(got.get(0),shortA)&&Arrays.equals(got.get(1),longA),"abridged short/long framing");
+        }
+        try(PacketFramer f=new PacketFramer((byte)0xdd)){
+            List<byte[]> got=new ArrayList<>();
+            f.feed(hex("04000080aabbccdd"),b->got.add(b.clone()));
+            check(got.size()==1,"intermediate quick ACK flag");
+            fails(IOException.class,()->f.feed(hex("ffffff7f"),b->{}),"oversized transport packet");
+        }
+        try(PacketFramer f=new PacketFramer((byte)0xee)){
+            fails(IOException.class,()->f.feed(new byte[4],b->{}),"empty packet");
+        }
+        try(PacketFramer f=new PacketFramer((byte)0xdd)){
+            List<byte[]> got=new ArrayList<>();
+            f.feed(hex("080000001122"),b->got.add(b.clone()));
+            check(got.isEmpty(),"partial packet not forwarded");
+        }
+    }
+
     private static void listener() throws Exception {
         byte[] key=hex("000102030405060708090a0b0c0d0e0f");
         fails(IllegalArgumentException.class,()->new ProxyServer(new byte[16]),"zero local key");
@@ -209,7 +295,7 @@ public final class CoreSelfTest {
     }
 
     public static void main(String[] args)throws Exception{
-        crypto();routes();upgrades();frames();listener();
+        crypto();routes();upgrades();frames();packetFraming();listener();
         System.out.println("CoreSelfTest: PASS ("+assertions+" assertions)");
     }
 }
